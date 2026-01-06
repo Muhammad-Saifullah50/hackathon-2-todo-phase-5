@@ -1,0 +1,118 @@
+# Default values for todomore-dev.
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+
+# This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
+backend:
+  replicaCount: 1
+  image:
+    repository: saifullahmuhammad/todomore-backend
+    tag: v2
+    pullPolicy: Always
+  env:
+    FRONTEND_URL: http://todomore-frontend:3000
+    MCP_SERVER_URL: http://todomore-mcp:8000/mcp/
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+frontend:
+  replicaCount: 1
+  image:
+    repository: saifullahmuhammad/todomore-frontend
+    tag: v2
+    pullPolicy: Always
+  env:
+    NEXT_PUBLIC_API_URL: http://todomore-backend:9000
+    BETTER_AUTH_URL: http://todomore-frontend:3000
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+mcp:
+  replicaCount: 1
+  image:
+    repository: saifullahmuhammad/todomore-mcp
+    tag: v2
+    pullPolicy: Always
+  env:
+    MCP_PORT: "8000"
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+config:
+  corsOrigins: '["http://localhost:3000"]'
+  nextPublicBetterAuthUrl: '"http://localhost:3000"'
+  logLevel: INFO
+  environment: development
+  mcpHost: todomore-mcp
+
+secrets:
+  databaseUrl: ""
+  openrouterApiKey: ""
+  geminiApiKey: ""
+  betterAuthSecret: ""
+  jwtSecret: ""
+
+serviceAccount:
+  create: false
+  name: default
+
+commonLabels:
+  app.kubernetes.io/part-of: todomore
+
+podAnnotations: {}
+
+service:
+  backendPort: 9000
+  frontendPort: 3000
+  mcpPort: 8000
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /$1
+  hosts:
+    - host: todomore.local
+      paths:
+        - path: /api/
+          pathType: Prefix
+          service:
+            name: backend
+            port: 9000
+        - path: /mcp/
+          pathType: Prefix
+          service:
+            name: mcp
+            port: 8000
+        - path: /
+          pathType: Prefix
+          service:
+            name: frontend
+            port: 3000
+  tls: []
+
+autoscaling:
+  enabled: false
+
+nodeSelector: {}
+
+resourcesCommon: {}
+
+tolerations: []
+
+affinity: {}

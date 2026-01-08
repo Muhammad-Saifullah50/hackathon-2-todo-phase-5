@@ -1,10 +1,10 @@
 # Event-Driven Architecture Specification for Todo App
 
 ## Feature Name
-Event-Driven Architecture with Kafka/Redpanda
+Event-Driven Architecture with Redpanda (Kafka-compatible)
 
 ## Overview
-Implement an event-driven architecture for the todo application using Kafka/Redpanda to enable four core features: Recurring Task Engine (automatically create next occurrence when recurring task is completed), Reminder/Notification System (send notifications at specific times for due tasks), Real-time Sync (keep multiple clients synchronized in real-time), and Audit Logging (track all task operations for compliance/history). This architecture will decouple services, improve scalability, and provide better user experience through real-time updates and automated task management.
+Implement an event-driven architecture for the todo application using Redpanda (Kafka-compatible) to enable four core features: Recurring Task Engine (automatically create next occurrence when recurring task is completed), Reminder/Notification System (send notifications at specific times for due tasks), Real-time Sync (keep multiple clients synchronized in real-time), and Audit Logging (track all task operations for compliance/history). This architecture will decouple services, improve scalability, and provide better user experience through real-time updates and automated task management.
 
 ## User Scenarios & Testing
 
@@ -59,7 +59,7 @@ Implement an event-driven architecture for the todo application using Kafka/Redp
 - Logs must be retained for 30 days with configurable retention policies
 
 ### FR-5: Event Infrastructure
-- The system must use Kafka/Redpanda as the event streaming platform
+- The system must use Redpanda (Kafka-compatible) as the event streaming platform
 - Events must be published with appropriate metadata (user ID, timestamp, correlation ID, user context for authorization)
 - The system must handle event delivery failures and implement retry mechanisms with dead letter queues
 - Event schemas must be versioned to support backward compatibility

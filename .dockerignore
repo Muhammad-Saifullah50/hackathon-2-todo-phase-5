@@ -1,0 +1,41 @@
+# Universal
+.git/
+.gitignore
+**/.DS_Store
+**/Thumbs.db
+**/*.swp
+**/*.swo
+
+# Python
+**/__pycache__/
+**/*.py[cod]
+**/*.so
+.venv/
+venv/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage
+**/htmlcov/
+
+# Node/Next
+**/node_modules/
+**/.next/
+**/dist/
+**/build/
+**/.turbo/
+**/.cache/
+
+# Logs
+**/*.log*
+logs/
+
+# Env / secrets
+.env*
+!.env.example
+
+# Repo-only artifacts
+specs/
+.specify/
+history/
+charts/

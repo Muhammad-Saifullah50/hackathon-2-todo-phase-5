@@ -583,114 +583,123 @@ Your user_id is always: "{user_id}"
             # Track if we've triggered revalidation (only once per request)
             has_revalidated = False
 
-            async for event in stream_agent_response(agent_context, result):
-                event_count += 1
+            # Wrap the streaming in a try-except to catch the thought_signatures error
+            try:
+                async for event in stream_agent_response(agent_context, result):
+                    event_count += 1
 
-                # Trigger revalidation immediately after any item is added to the thread
-                if (
-                    not has_revalidated
-                    and hasattr(event, "type")
-                    and event.type == "thread.item.added"
-                ):
-                    import asyncio
-                    asyncio.create_task(trigger_frontend_revalidation("chatbot_tool_call"))
-                    has_revalidated = True
-                    logger.info("⚡ Triggered fast revalidation after item added")
+                    # Trigger revalidation immediately after any item is added to the thread
+                    if (
+                        not has_revalidated
+                        and hasattr(event, "type")
+                        and event.type == "thread.item.added"
+                    ):
+                        import asyncio
+                        asyncio.create_task(trigger_frontend_revalidation("chatbot_tool_call"))
+                        has_revalidated = True
+                        logger.info("⚡ Triggered fast revalidation after item added")
 
-                # Skip streaming updates (thread.item.updated) for assistant messages
-                # Only show final complete message (thread.item.done)
-                if (
-                    hasattr(event, "type")
-                    and event.type == "thread.item.updated"
-                    and hasattr(event, "item")
-                    and event.item.type == "assistant_message"
-                ):
-                    logger.debug(f"⏭️ Skipping streaming update for assistant message")
-                    continue  # Don't yield streaming deltas
+                    # Skip streaming updates (thread.item.updated) for assistant messages
+                    # Only show final complete message (thread.item.done)
+                    if (
+                        hasattr(event, "type")
+                        and event.type == "thread.item.updated"
+                        and hasattr(event, "item")
+                        and event.item.type == "assistant_message"
+                    ):
+                        logger.debug(f"⏭️ Skipping streaming update for assistant message")
+                        continue  # Don't yield streaming deltas
 
-                # DEDUPLICATION LOGIC: Only process and yield final complete messages
-                if (
-                    hasattr(event, "item")
-                    and hasattr(event, "type")
-                    and event.type == "thread.item.done"
-                    and event.item.type == "assistant_message"
-                ):
-                    # Extract content for logging and deduplication
-                    content = ""
-                    if hasattr(event.item, "content") and event.item.content:
-                        if isinstance(event.item.content, list):
-                            content = "".join(
-                                c.get("text", "") if isinstance(c, dict) else str(c)
-                                for c in event.item.content
-                            )
-                        elif isinstance(event.item.content, dict):
-                            content = event.item.content.get("text", "")
-                        else:
-                            content = str(event.item.content)
+                    # DEDUPLICATION LOGIC: Only process and yield final complete messages
+                    if (
+                        hasattr(event, "item")
+                        and hasattr(event, "type")
+                        and event.type == "thread.item.done"
+                        and event.item.type == "assistant_message"
+                    ):
+                        # Extract content for logging and deduplication
+                        content = ""
+                        if hasattr(event.item, "content") and event.item.content:
+                            if isinstance(event.item.content, list):
+                                content = "".join(
+                                    c.get("text", "") if isinstance(c, dict) else str(c)
+                                    for c in event.item.content
+                                )
+                            elif isinstance(event.item.content, dict):
+                                content = event.item.content.get("text", "")
+                            else:
+                                content = str(event.item.content)
 
-                    if not content.strip():
-                        logger.info("⏭️ Skipping empty message")
-                        continue  # Don't yield empty messages
+                        if not content.strip():
+                            logger.info("⏭️ Skipping empty message")
+                            continue  # Don't yield empty messages
 
-                    # Normalize content for comparison (remove extra whitespace)
-                    normalized_content = " ".join(content.split())
+                        # Normalize content for comparison (remove extra whitespace)
+                        normalized_content = " ".join(content.split())
 
-                    # Check if we've already sent this exact message content
-                    if normalized_content in sent_message_content:
-                        logger.warning(f"🚫 BLOCKED DUPLICATE MESSAGE CONTENT: {normalized_content[:100]}...")
-                        continue  # Don't yield duplicate content
+                        # Check if we've already sent this exact message content
+                        if normalized_content in sent_message_content:
+                            logger.warning(f"🚫 BLOCKED DUPLICATE MESSAGE CONTENT: {normalized_content[:100]}...")
+                            continue  # Don't yield duplicate content
 
-                    # Check if we've already sent this message ID
-                    if event.item.id in sent_message_ids:
-                        logger.warning(f"🚫 BLOCKED DUPLICATE MESSAGE ID: {event.item.id}")
-                        continue  # Don't yield duplicates
+                        # Check if we've already sent this message ID
+                        if event.item.id in sent_message_ids:
+                            logger.warning(f"🚫 BLOCKED DUPLICATE MESSAGE ID: {event.item.id}")
+                            continue  # Don't yield duplicates
 
-                    # Generate proper ID if it's fake or contains fake_id
-                    if event.item.id == "__fake_id__" or "__fake_id__" in event.item.id or event.item.id.startswith("message_"):
-                        event.item.id = self.store.generate_item_id("message", thread, context)
-                        logger.info(f"✨ Generated new message ID: {event.item.id}")
+                        # Generate proper ID if it's fake or contains fake_id
+                        if event.item.id == "__fake_id__" or "__fake_id__" in event.item.id or event.item.id.startswith("message_"):
+                            event.item.id = self.store.generate_item_id("message", thread, context)
+                            logger.info(f"✨ Generated new message ID: {event.item.id}")
 
-                    # Record this message ID and content as sent
-                    sent_message_ids.add(event.item.id)
-                    sent_message_content.add(normalized_content)
-                    logger.info(f"📤 Agent message ({event.item.id}): {content[:100]}...")
+                        # Record this message ID and content as sent
+                        sent_message_ids.add(event.item.id)
+                        sent_message_content.add(normalized_content)
+                        logger.info(f"📤 Agent message ({event.item.id}): {content[:100]}...")
 
-                    # Save to database if needed
-                    try:
-                        if event.item.id not in saved_message_ids:
-                            await self.store.add_thread_item(thread.id, event.item, context)
-                            saved_message_ids.add(event.item.id)
-                    except Exception as save_err:
-                        logger.error(f"❌ Failed to save assistant message: {save_err}")
+                        # Save to database if needed
+                        try:
+                            if event.item.id not in saved_message_ids:
+                                await self.store.add_thread_item(thread.id, event.item, context)
+                                saved_message_ids.add(event.item.id)
+                        except Exception as save_err:
+                            logger.error(f"❌ Failed to save assistant message: {save_err}")
 
-                    # CRITICAL: Only yield the final complete event
-                    yield event
+                        # CRITICAL: Only yield the final complete event
+                        yield event
 
-                    # AFTER yielding the message, trigger revalidation
-                    logger.info("🔔 Assistant message sent - frontend should revalidate now")
-                else:
-                    # For non-assistant-message events (tool calls, etc.), yield normally
-                    yield event
+                        # AFTER yielding the message, trigger revalidation
+                        logger.info("🔔 Assistant message sent - frontend should revalidate now")
+                    else:
+                        # For non-assistant-message events (tool calls, etc.), yield normally
+                        yield event
 
-            logger.info(
-                f"🏁 Streaming complete - Saved {len(saved_message_ids)} unique assistant messages"
-            )
+                logger.info(
+                    f"🏁 Streaming complete - Saved {len(saved_message_ids)} unique assistant messages"
+                )
 
-            # Fallback: trigger revalidation at end if we didn't do it earlier
-            # This handles cases where no tool calls were made
-            if not has_revalidated:
-                await trigger_frontend_revalidation("chatbot_completion")
-                logger.info("⚡ Triggered fallback revalidation at completion")
+                # Fallback: trigger revalidation at end if we didn't do it earlier
+                # This handles cases where no tool calls were made
+                if not has_revalidated:
+                    await trigger_frontend_revalidation("chatbot_completion")
+                    logger.info("⚡ Triggered fallback revalidation at completion")
 
-        except Exception as e:
-            logger.error(f"Error in respond: {e}", exc_info=True)
-            # Yield error event in ChatKit format using proper Pydantic model
-            yield ErrorEvent(
-                type="error",
-                code="custom",
-                message=f"Failed to process request: {str(e)}",
-                allow_retry=True,
-            )
+            except Exception as e:
+                logger.error(f"Error in respond: {e}", exc_info=True)
+
+                # Check if this is the specific thought_signatures error and provide a more user-friendly message
+                error_msg = str(e)
+                if "thought_signatures" in error_msg or "cannot access local variable 'thought_signatures'" in error_msg:
+                    logger.warning("Handling specific thought_signatures error from LiteLLM")
+                    error_msg = "The AI service encountered an issue while processing your request. Please try again."
+
+                # Yield error event in ChatKit format using proper Pydantic model
+                yield ErrorEvent(
+                    type="error",
+                    code="custom",
+                    message=error_msg,
+                    allow_retry=True,
+                )
         finally:
             # Ensure MCP server is properly disconnected in the same task context
             if mcp_server is not None:

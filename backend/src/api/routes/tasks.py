@@ -61,7 +61,7 @@ async def create_task(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Create task (user_id is extracted from JWT token)
         task = await service.create_task(task_data, current_user.id)
@@ -133,6 +133,7 @@ async def create_task(
     response_model=StandardizedResponse[TaskListResponse],
 )
 async def get_tasks(
+    request: Request,
     page: int = 1,
     limit: int = 20,
     status_filter: TaskStatus | None = None,
@@ -172,7 +173,7 @@ async def get_tasks(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Parse priority string to enum if provided
         priority_filter = None
@@ -298,6 +299,7 @@ async def get_tasks(
     response_model=StandardizedResponse[TaskResponse],
 )
 async def update_task(
+    request: Request,
     task_id: str,
     update_data: TaskUpdateRequest,
     current_user: User = Depends(get_current_user),
@@ -319,7 +321,7 @@ async def update_task(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Update task
         task = await service.update_task(
@@ -411,6 +413,7 @@ async def update_task(
     response_model=StandardizedResponse[TaskResponse],
 )
 async def toggle_task_status(
+    request: Request,
     task_id: str,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
@@ -430,7 +433,7 @@ async def toggle_task_status(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Toggle task status
         task = await service.toggle_task_status(task_id=task_id, user_id=current_user.id)
@@ -498,14 +501,16 @@ async def toggle_task_status(
     response_model=StandardizedResponse[BulkOperationResponse],
 )
 async def bulk_toggle_tasks(
-    request: BulkToggleRequest,
+    bulk_request: BulkToggleRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> StandardizedResponse[BulkOperationResponse]:
     """Toggle multiple tasks to a target status.
 
     Args:
-        request: Bulk toggle request with task IDs and target status.
+        bulk_request: Bulk toggle request with task IDs and target status.
+        request: FastAPI request object.
         current_user: Authenticated user from JWT token.
         session: Database session.
 
@@ -517,10 +522,10 @@ async def bulk_toggle_tasks(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Convert UUIDs to strings
-        task_ids = [str(task_id) for task_id in request.task_ids]
+        task_ids = [str(task_id) for task_id in bulk_request.task_ids]
 
         # Bulk toggle
         tasks = await service.bulk_toggle_status(
@@ -586,6 +591,7 @@ async def bulk_toggle_tasks(
     response_model=StandardizedResponse[TaskResponse],
 )
 async def delete_task(
+    request: Request,
     task_id: str,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
@@ -605,7 +611,7 @@ async def delete_task(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Soft delete task
         task = await service.soft_delete_task(task_id=task_id, user_id=current_user.id)
@@ -671,14 +677,16 @@ async def delete_task(
     response_model=StandardizedResponse[BulkOperationResponse],
 )
 async def bulk_delete_tasks(
-    request: BulkDeleteRequest,
+    bulk_request: BulkDeleteRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> StandardizedResponse[BulkOperationResponse]:
     """Soft delete multiple tasks.
 
     Args:
-        request: Request with task IDs to delete.
+        bulk_request: Request with task IDs to delete.
+        request: FastAPI request object.
         current_user: Authenticated user from JWT token.
         session: Database session.
 
@@ -690,10 +698,10 @@ async def bulk_delete_tasks(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Convert UUIDs to strings
-        task_ids = [str(task_id) for task_id in request.task_ids]
+        task_ids = [str(task_id) for task_id in bulk_request.task_ids]
 
         # Bulk delete
         tasks = await service.bulk_delete_tasks(task_ids=task_ids, user_id=current_user.id)
@@ -752,14 +760,16 @@ async def bulk_delete_tasks(
     response_model=StandardizedResponse[BulkOperationResponse],
 )
 async def reorder_tasks(
-    request: ReorderTasksRequest,
+    reorder_request: ReorderTasksRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> StandardizedResponse[BulkOperationResponse]:
     """Reorder tasks by updating their manual_order field.
 
     Args:
-        request: Reorder request with ordered list of task IDs.
+        reorder_request: Reorder request with ordered list of task IDs.
+        request: FastAPI request object.
         current_user: Authenticated user from JWT token.
         session: Database session.
 
@@ -771,10 +781,10 @@ async def reorder_tasks(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Convert UUIDs to strings
-        task_ids = [str(task_id) for task_id in request.task_ids]
+        task_ids = [str(task_id) for task_id in reorder_request.task_ids]
 
         # Reorder tasks
         tasks = await service.reorder_tasks(task_ids=task_ids, user_id=current_user.id)
@@ -833,6 +843,7 @@ async def reorder_tasks(
     response_model=StandardizedResponse[TaskListResponse],
 )
 async def get_trash(
+    request: Request,
     page: int = 1,
     limit: int = 20,
     current_user: User = Depends(get_current_user),
@@ -854,7 +865,7 @@ async def get_trash(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Get trash with pagination
         task_list = await service.get_trash(user_id=current_user.id, page=page, limit=limit)
@@ -902,6 +913,7 @@ async def get_trash(
     response_model=StandardizedResponse[TaskResponse],
 )
 async def restore_task(
+    request: Request,
     task_id: str,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
@@ -921,7 +933,7 @@ async def restore_task(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Restore task
         task = await service.restore_task(task_id=task_id, user_id=current_user.id)
@@ -987,6 +999,7 @@ async def restore_task(
     response_model=StandardizedResponse[dict],
 )
 async def permanent_delete_task(
+    request: Request,
     task_id: str,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
@@ -1006,7 +1019,7 @@ async def permanent_delete_task(
     """
     try:
         # Initialize service
-        service = TaskService(session)
+        service = TaskService(session, event_producer=request.app.state.event_producer)
 
         # Permanent delete
         await service.permanent_delete(task_id=task_id, user_id=current_user.id)

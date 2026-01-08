@@ -11,7 +11,21 @@ from src.core.sanitization import sanitize_html, sanitize_text
 from src.models.task import Task, TaskCreate, TaskPriority, TaskResponse, TaskStatus
 from src.models.tag import Tag
 from src.models.task_tag import TaskTag
+from src.schemas.event_schemas import (
+    AuditEvent,
+    AuditEventType,
+    EventMetadata,
+    ReminderEvent,
+    ReminderEventType,
+    SyncEvent,
+    SyncEventType,
+    TaskEvent,
+    TaskEventType,
+)
 from src.schemas.task_schemas import PaginationInfo, TaskListResponse, TaskMetadata
+from src.core.events import EventProducer, new_event_id, utcnow
+from src.core.logging import get_request_id
+from src.core.kafka_config import kafka_settings
 
 
 class TaskService:
@@ -24,13 +38,71 @@ class TaskService:
         session: The async database session for database operations.
     """
 
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, event_producer: EventProducer | None = None):
         """Initialize the TaskService.
 
         Args:
             session: The async database session.
+            event_producer: Optional Kafka producer wrapper (for emitting events).
         """
         self.session = session
+        self._event_producer = event_producer
+
+    async def _emit_task_event(
+        self,
+        *,
+        event_type: TaskEventType,
+        task: Task,
+        operation: str,
+    ) -> None:
+        """Emit a task event + audit event if a producer is configured."""
+
+        if self._event_producer is None:
+            return
+
+        meta = EventMetadata(
+            correlation_id=get_request_id() or new_event_id(),
+            source="task-service",
+            version=1,
+        )
+
+        event = TaskEvent(
+            event_id=new_event_id(),
+            event_type=event_type,
+            task_id=task.id,
+            user_id=task.user_id,
+            timestamp=utcnow(),
+            data={
+                "operation": operation,
+                "task": TaskResponse.from_task(task).model_dump(mode="json"),
+            },
+            metadata=meta,
+        )
+
+        audit_event = AuditEvent(
+            event_id=new_event_id(),
+            event_type=AuditEventType.TASK_OPERATION,
+            task_id=task.id,
+            user_id=task.user_id,
+            timestamp=utcnow(),
+            data={
+                "operation": operation,
+                "task_id": str(task.id),
+            },
+            metadata=meta,
+        )
+
+        await self._event_producer.send_event(
+            topic=kafka_settings.TASK_EVENTS_TOPIC,
+            key=str(task.user_id),
+            event=event,
+        )
+
+        await self._event_producer.send_event(
+            topic=kafka_settings.AUDIT_LOGS_TOPIC,
+            key=str(task.user_id),
+            event=audit_event,
+        )
 
     async def create_task(self, task_data: TaskCreate, user_id: str) -> Task:
         """Create a new task for the authenticated user.
@@ -67,6 +139,60 @@ class TaskService:
         self.session.add(task)
         await self.session.commit()
         await self.session.refresh(task)
+
+        await self._emit_task_event(
+            event_type=TaskEventType.TASK_CREATED,
+            task=task,
+            operation="create_task",
+        )
+
+        if self._event_producer is not None:
+            sync_event = SyncEvent(
+                event_id=new_event_id(),
+                event_type=SyncEventType.TASK_SYNC,
+                task_id=task.id,
+                user_id=task.user_id,
+                timestamp=utcnow(),
+                data={
+                    "operation": "create_task",
+                    "task": TaskResponse.from_task(task).model_dump(mode="json"),
+                },
+                metadata=EventMetadata(
+                    correlation_id=get_request_id() or new_event_id(),
+                    source="task-service",
+                    version=1,
+                ),
+            )
+
+            await self._event_producer.send_event(
+                topic=kafka_settings.TASK_UPDATES_TOPIC,
+                key=str(task.user_id),
+                event=sync_event,
+            )
+
+        if self._event_producer is not None and task.due_date is not None:
+            reminder_event = ReminderEvent(
+                event_id=new_event_id(),
+                event_type=ReminderEventType.REMINDER_SCHEDULED,
+                task_id=task.id,
+                user_id=task.user_id,
+                timestamp=utcnow(),
+                scheduled_for=task.due_date,
+                data={
+                    "task": TaskResponse.from_task(task).model_dump(mode="json"),
+                },
+                metadata=EventMetadata(
+                    correlation_id=get_request_id() or new_event_id(),
+                    source="task-service",
+                    version=1,
+                ),
+            )
+
+            await self._event_producer.send_event(
+                topic=kafka_settings.REMINDERS_TOPIC,
+                key=str(task.user_id),
+                event=reminder_event,
+            )
 
         return task
 
@@ -413,6 +539,36 @@ class TaskService:
         await self.session.commit()
         await self.session.refresh(task)
 
+        await self._emit_task_event(
+            event_type=TaskEventType.TASK_UPDATED,
+            task=task,
+            operation="update_task",
+        )
+
+        if self._event_producer is not None:
+            sync_event = SyncEvent(
+                event_id=new_event_id(),
+                event_type=SyncEventType.TASK_SYNC,
+                task_id=task.id,
+                user_id=task.user_id,
+                timestamp=utcnow(),
+                data={
+                    "operation": "update_task",
+                    "task": TaskResponse.from_task(task).model_dump(mode="json"),
+                },
+                metadata=EventMetadata(
+                    correlation_id=get_request_id() or new_event_id(),
+                    source="task-service",
+                    version=1,
+                ),
+            )
+
+            await self._event_producer.send_event(
+                topic=kafka_settings.TASK_UPDATES_TOPIC,
+                key=str(task.user_id),
+                event=sync_event,
+            )
+
         return task
 
     async def toggle_task_status(self, task_id: str, user_id: str) -> Task:
@@ -462,10 +618,70 @@ class TaskService:
         await self.session.commit()
         await self.session.refresh(task)
 
+        await self._emit_task_event(
+            event_type=(
+                TaskEventType.TASK_COMPLETED if was_pending else TaskEventType.TASK_UPDATED
+            ),
+            task=task,
+            operation="toggle_task_status",
+        )
+
+        if self._event_producer is not None:
+            sync_event = SyncEvent(
+                event_id=new_event_id(),
+                event_type=SyncEventType.TASK_SYNC,
+                task_id=task.id,
+                user_id=task.user_id,
+                timestamp=utcnow(),
+                data={
+                    "operation": "toggle_task_status",
+                    "task": TaskResponse.from_task(task).model_dump(mode="json"),
+                },
+                metadata=EventMetadata(
+                    correlation_id=get_request_id() or new_event_id(),
+                    source="task-service",
+                    version=1,
+                ),
+            )
+
+            await self._event_producer.send_event(
+                topic=kafka_settings.TASK_UPDATES_TOPIC,
+                key=str(task.user_id),
+                event=sync_event,
+            )
+
+        if was_pending and task.status == TaskStatus.COMPLETED and task.recurrence_pattern_id:
+            from src.schemas.event_schemas import RecurringTaskEvent, RecurringTaskEventType
+
+            if self._event_producer is not None:
+                recurring_event = RecurringTaskEvent(
+                    event_id=new_event_id(),
+                    event_type=RecurringTaskEventType.RECURRING_TASK_COMPLETED,
+                    task_id=task.id,
+                    user_id=task.user_id,
+                    timestamp=utcnow(),
+                    data={
+                        "recurrence_pattern_id": str(task.recurrence_pattern_id),
+                        "task": TaskResponse.from_task(task).model_dump(mode="json"),
+                    },
+                    metadata=EventMetadata(
+                        correlation_id=get_request_id() or new_event_id(),
+                        source="task-service",
+                        version=1,
+                    ),
+                )
+
+                await self._event_producer.send_event(
+                    topic=kafka_settings.RECURRING_TASKS_TOPIC,
+                    key=str(task.user_id),
+                    event=recurring_event,
+                )
+
         # Generate next recurring instance if task was completed
         if was_pending and task.status == TaskStatus.COMPLETED:
             try:
                 from src.services.recurring_service import RecurringService
+
                 recurring_service = RecurringService(self.session)
                 await recurring_service.generate_next_instance(UUID(task_id))
             except ValueError:
@@ -611,6 +827,36 @@ class TaskService:
         self.session.add(task)
         await self.session.commit()
         await self.session.refresh(task)
+
+        await self._emit_task_event(
+            event_type=TaskEventType.TASK_DELETED,
+            task=task,
+            operation="soft_delete_task",
+        )
+
+        if self._event_producer is not None:
+            sync_event = SyncEvent(
+                event_id=new_event_id(),
+                event_type=SyncEventType.TASK_SYNC,
+                task_id=task.id,
+                user_id=task.user_id,
+                timestamp=utcnow(),
+                data={
+                    "operation": "soft_delete_task",
+                    "task": TaskResponse.from_task(task).model_dump(mode="json"),
+                },
+                metadata=EventMetadata(
+                    correlation_id=get_request_id() or new_event_id(),
+                    source="task-service",
+                    version=1,
+                ),
+            )
+
+            await self._event_producer.send_event(
+                topic=kafka_settings.TASK_UPDATES_TOPIC,
+                key=str(task.user_id),
+                event=sync_event,
+            )
 
         return task
 
@@ -858,6 +1104,36 @@ class TaskService:
         self.session.add(task)
         await self.session.commit()
         await self.session.refresh(task)
+
+        await self._emit_task_event(
+            event_type=TaskEventType.TASK_RESTORED,
+            task=task,
+            operation="restore_task",
+        )
+
+        if self._event_producer is not None:
+            sync_event = SyncEvent(
+                event_id=new_event_id(),
+                event_type=SyncEventType.TASK_SYNC,
+                task_id=task.id,
+                user_id=task.user_id,
+                timestamp=utcnow(),
+                data={
+                    "operation": "restore_task",
+                    "task": TaskResponse.from_task(task).model_dump(mode="json"),
+                },
+                metadata=EventMetadata(
+                    correlation_id=get_request_id() or new_event_id(),
+                    source="task-service",
+                    version=1,
+                ),
+            )
+
+            await self._event_producer.send_event(
+                topic=kafka_settings.TASK_UPDATES_TOPIC,
+                key=str(task.user_id),
+                event=sync_event,
+            )
 
         return task
 

@@ -9,7 +9,7 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { format, parseISO } from "date-fns";
+import { parseISO } from "date-fns";
 import { Task } from "@/lib/types/task";
 import { useUpdateTask } from "@/hooks/useTasks";
 import { useAssignTags } from "@/hooks/useTags";
@@ -34,7 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Loader2 } from "lucide-react";
-import { DueDatePicker } from "./DueDatePicker";
+import { DateTimePicker } from "./DateTimePicker";
 import { TagPicker } from "./TagPicker";
 import { SubtaskList } from "./SubtaskList";
 import { RecurringDialog } from "./RecurringDialog";
@@ -62,7 +62,7 @@ const editTaskSchema = z.object({
     .max(500, "Description must be 500 characters or less")
     .trim()
     .optional(),
-  due_date: z.string().nullable(),
+  due_date: z.string().datetime().nullable(),
   notes: z
     .string()
     .max(500, "Notes must be 500 characters or less")
@@ -263,14 +263,14 @@ export function EditTaskDialog({
 
             {/* Due Date Field */}
             <div className="space-y-2">
-              <Label htmlFor="due_date">Due Date (Optional)</Label>
-              <DueDatePicker
+              <Label htmlFor="due_date">Due Date & Time (Optional)</Label>
+              <DateTimePicker
                 value={dueDate}
                 onChange={(date) => {
                   setDueDate(date);
                   form.setValue(
                     "due_date",
-                    date ? format(date, "yyyy-MM-dd") : null
+                    date ? date.toISOString() : null
                   );
                 }}
               />

@@ -289,7 +289,7 @@ export function useBulkToggle() {
 
   return useMutation({
     mutationFn: async ({ taskIds, targetStatus }: { taskIds: string[]; targetStatus: TaskStatus }) => {
-      const response = await api.patch('/api/v1/tasks/bulk-toggle', {
+      const response = await api.post('/api/v1/tasks/bulk-toggle', {
         task_ids: taskIds,
         target_status: targetStatus,
       });

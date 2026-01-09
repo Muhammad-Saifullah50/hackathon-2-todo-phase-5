@@ -8,6 +8,9 @@ import { Toaster } from '@/components/ui/toaster';
 import { KeyboardShortcutsProvider } from '@/components/keyboard-shortcuts-provider';
 import { MobileProvider } from '@/components/mobile/MobileProvider';
 import { SessionProvider } from '@/components/session-provider';
+import { WebSocketProvider } from '@/components/providers/websocket-provider';
+import NotificationHandler from '@/components/NotificationHandler';
+import TaskReminderNotifier from '@/components/TaskReminderNotifier';
 import TodoMoreIcon from './icon';
 
 const inter = Inter({ subsets: ['latin'] });
@@ -79,14 +82,18 @@ export default function RootLayout({
         <Providers>
           <SessionProvider>
             <KeyboardShortcutsProvider>
-              <div className="min-h-screen flex flex-col overflow-x-hidden">
-                <Navbar />
-                <div className="flex-1 overflow-x-hidden">
-                  {children}
+              <WebSocketProvider>
+                <div className="min-h-screen flex flex-col overflow-x-hidden">
+                  <Navbar />
+                  <div className="flex-1 overflow-x-hidden">
+                    {children}
+                  </div>
                 </div>
-              </div>
-              <MobileProvider />
-              <Toaster />
+                <MobileProvider />
+                <Toaster />
+                <NotificationHandler />
+                <TaskReminderNotifier />
+              </WebSocketProvider>
             </KeyboardShortcutsProvider>
           </SessionProvider>
         </Providers>

@@ -34,7 +34,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useCreateTask } from "@/hooks/useTasks";
 import { useAssignTags } from "@/hooks/useTags";
 import { createTaskSchema, type CreateTaskFormData } from "@/lib/schemas/task";
-import { DueDatePicker } from "./DueDatePicker";
+import { DateTimePicker } from "./DateTimePicker";
 import { TagPicker } from "./TagPicker";
 import { TemplateDialog } from "./TemplateDialog";
 
@@ -312,12 +312,12 @@ export function CreateTaskDialog({
 
             {/* Due Date field */}
             <div>
-              <Label htmlFor="due_date">Due Date (optional)</Label>
-              <DueDatePicker
+              <Label htmlFor="due_date">Due Date & Time (optional)</Label>
+              <DateTimePicker
                 value={dueDate}
                 onChange={(date) => {
                   setDueDate(date);
-                  setValue("due_date", date ? format(date, "yyyy-MM-dd") : null);
+                  setValue("due_date", date ? date.toISOString() : null);
                 }}
               />
             </div>

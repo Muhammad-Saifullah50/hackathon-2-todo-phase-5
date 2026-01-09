@@ -166,8 +166,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     yield
 
     # Shutdown: Clean up resources
-    import asyncio
-
     # Cancel consumer tasks and wait for them to finish gracefully
     tasks_to_cancel = []
 

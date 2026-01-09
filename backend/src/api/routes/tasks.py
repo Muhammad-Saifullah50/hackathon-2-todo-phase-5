@@ -530,20 +530,20 @@ async def bulk_toggle_tasks(
         # Bulk toggle
         tasks = await service.bulk_toggle_status(
             task_ids=task_ids,
-            target_status=request.target_status,
+            target_status=bulk_request.target_status,
             user_id=current_user.id,
         )
 
         # Log successful bulk operation
         logger.info(
             f"Bulk toggle completed: user_id={current_user.id}, "
-            f"count={len(tasks)}, target_status={request.target_status}"
+            f"count={len(tasks)}, target_status={bulk_request.target_status}"
         )
 
         # Return success response
         return StandardizedResponse(
             success=True,
-            message=f"Successfully updated {len(tasks)} tasks to {request.target_status}",
+            message=f"Successfully updated {len(tasks)} tasks to {bulk_request.target_status}",
             data=BulkOperationResponse(
                 updated_count=len(tasks),
                 tasks=[TaskResponse.model_validate(task) for task in tasks],

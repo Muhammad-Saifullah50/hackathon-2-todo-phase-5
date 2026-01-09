@@ -86,10 +86,20 @@ class RecurringService:
         await self.db.commit()
         await self.db.refresh(pattern)
 
+        # Update the task to link it to the pattern
+        task.recurrence_pattern_id = pattern.id
+        self.db.add(task)
+        await self.db.commit()
+        await self.db.refresh(task)
+
         return pattern
 
     async def get_recurrence_pattern(self, task_id: UUID) -> Optional[RecurrencePattern]:
         """Get recurrence pattern for a task.
+
+        This method works for both original tasks and generated instances.
+        It first checks if a pattern exists where task_id matches (original task),
+        and if not found, it checks if the task has a recurrence_pattern_id (generated instance).
 
         Args:
             task_id: ID of the task
@@ -97,10 +107,23 @@ class RecurringService:
         Returns:
             RecurrencePattern if exists, None otherwise
         """
+        # First, try to find pattern where this task is the original (pattern.task_id == task_id)
         result = await self.db.execute(
             select(RecurrencePattern).where(RecurrencePattern.task_id == task_id)
         )
-        return result.scalar_one_or_none()
+        pattern = result.scalar_one_or_none()
+
+        if pattern:
+            return pattern
+
+        # If not found, check if this task is a generated instance with a recurrence_pattern_id
+        task = await self.db.get(Task, task_id)
+        if task and task.recurrence_pattern_id:
+            # Get the pattern by ID
+            pattern = await self.db.get(RecurrencePattern, task.recurrence_pattern_id)
+            return pattern
+
+        return None
 
     async def update_recurrence_pattern(
         self,

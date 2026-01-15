@@ -388,7 +388,6 @@ python --version  # Should be 3.13+
 ## Recent Changes
 - 001-dapr-integration: Added Python 3.13+, TypeScript 5.7+ + Dapr (Distributed Application Runtime), FastAPI 0.100+, Kafka, PostgreSQL 16+
 - Phase 3: Added MCP (Model Context Protocol) server for AI integration
-- 007-ai-chatbot: Added AI chatbot functionality with conversations and messages
 
 
 <!-- MANUAL ADDITIONS START -->

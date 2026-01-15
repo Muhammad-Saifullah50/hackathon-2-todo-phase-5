@@ -64,29 +64,158 @@ TodoMore is a comprehensive task management platform that combines powerful feat
 
 ## Architecture
 
+### Full Stack + Dapr Flow (Mermaid)
+
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                          User/AI                             │
-└─────────────────┬──────────────────────┬────────────────────┘
-                  │                       │
-                  ▼                       ▼
-         ┌─────────────────┐    ┌──────────────────┐
-         │  Next.js Frontend│    │   MCP Server     │
-         │   (Port 3000)    │    │  (AI Assistant)  │
-         └────────┬─────────┘    └────────┬─────────┘
-                  │                       │
-                  ▼                       │
-         ┌─────────────────┐             │
-         │  FastAPI Backend │◄────────────┘
-         │   (Port 8000)    │
-         └────────┬─────────┘
-                  │
-                  ▼
-         ┌─────────────────┐
-         │   PostgreSQL     │
-         │ (Neon Serverless)│
-         └──────────────────┘
+Frontend (Next.js 15 + React 19)
+ |
+ v
+Backend (FastAPI 0.100+)
+ ├── API Routes (/tasks, /conversations, /health)
+ ├── Services
+  ├── TaskEventPublisher → task-events topic
+  ├── TaskEventSubscriber ← task-events topic
+  ├── RecurringTaskService → notifications
+  ├── ReminderNotificationService ← notifications
+  ├── CircuitBreaker, RetryService, BulkheadService
+  └── SchedulerService, TimeoutService
+ └── DB Models (TaskEvent, ScheduledJob, ApplicationSecret)
+ |
+ v
+Dapr Sidecar (todomore-backend-dapr)
+ ├── HTTP: 3500 (/healthz, /healthz/outbound)
+ ├── gRPC: 50001
+ ├── Pub/Sub (kafka-pubsub.yaml)
+  brokers: redpanda:9092
+  topics: task-events, notifications, scheduled-jobs
+ ├── State Store (postgres-statestore.yaml → PostgreSQL)
+ ├── Secret Store (secretstore.yaml → PostgreSQL/secrets.json)
+ ├── Resiliency (resiliency.yaml)
+  retry, circuit-breaker, timeout, bulkhead
+ └── Config (config.yaml, tracing.yaml)
+ |
+ v
+Infrastructure
+ ├── PostgreSQL (Neon 16+)
+ ├── Kafka/Redpanda (9092)
+ └── docker-compose.yml (depends_on: redpanda healthy)
 ```
+    subgraph Frontend["Frontend (Next.js 15 + React 19)"]
+        UI[UI Components<br/>Shadcn/ui, TanStack Query v5<br/>WS Notifications]
+    end
+
+    subgraph Backend["Backend (FastAPI 0.100+)"]
+        API[API Routes<br/>tasks.py, conversations.py<br/>ws_notifications.py, health.py]
+        DB[PostgreSQL (Neon 16+)<br/>Models: Task, TaskEvent, ScheduledJob<br/>ApplicationSecret]
+    end
+
+    subgraph Services["Services Layer (CLAUDE.md Pattern)"]
+        Publisher[TaskEventPublisher.py<br/>→ task-events topic]
+        Subscriber[TaskEventSubscriber.py<br/>← task-events topic]
+        Recurring[RecurringTaskService.py<br/>SchedulerService.py → notifications]
+        Reminder[ReminderNotificationService.py<br/>RemindRetryService.py]
+        Resilience[CircuitBreaker.py<br/>RetryService.py, BulkheadService.py<br/>TimeoutService.py, FallbackService.py]
+    end
+
+    subgraph Dapr["Dapr Sidecar (todomore)"]
+        SidecarApp[Dapr Sidecar<br/>HTTP Port: 3500<br/>gRPC Port: 50001]
+        SidecarPubSub[Pub/Sub kafka-pubsub.yaml<br/>brokers: redpanda:9092]
+        SidecarState[State Store postgres-statestore.yaml]
+        SidecarSecret[Secret Store secretstore.yaml]
+        SidecarResiliency[Resiliency resiliency.yaml<br/>Dead Letter Queue]
+        SidecarConfig[Config config.yaml<br/>Tracing tracing.yaml]
+    end
+
+    subgraph Messaging["Kafka/Redpanda"]
+        Kafka[Topics:<br/>task-events (CRUD)<br/>notifications (reminders)<br/>scheduled-jobs]
+    end
+
+    UI -->|REST/WS| API
+    API --> Services
+    Services <--> DB
+    Services -->|Dapr SDK| SidecarApp
+    SidecarApp --> SidecarPubSub
+    SidecarApp --> SidecarState
+    SidecarApp --> SidecarSecret
+    SidecarApp --> SidecarResiliency
+    SidecarApp --> SidecarConfig
+    SidecarPubSub <-->|Pub/Sub| Kafka
+    SidecarState <--> DB
+    SidecarSecret <--> DB
+    Publisher -.->|Flow| Kafka
+    Kafka -.->|Flow| Subscriber
+    Recurring -.->|Flow| Kafka
+    Kafka -.->|Flow| Reminder
+
+    classDef dapr fill:#ff9999,stroke:#333,stroke-width:2px,color:#000
+    class SidecarApp,SidecarPubSub,SidecarState,SidecarSecret,SidecarResiliency,SidecarConfig dapr
+    classDef service fill:#99ccff,stroke:#333,stroke-width:2px
+    class Publisher,Subscriber,Recurring,Reminder,Resilience service
+```
+
+### ASCII Fallback Architecture
+
+```
++---------------+     REST/WS     +----------+     Dapr SDK     +-------------------+
+| Frontend UI   | ----------------> | FastAPI  | ----------------> | Dapr Sidecar      |
+| (localhost:3000)             | API      |                 | (3500 HTTP/50001 gRPC) |
++---------------+                 +----------+                 +-------------------+
+                                                              |     |     |     |
+                                                              v     v     v     v
+                                                         +----------+----------+----------+
+                                                         | Pub/Sub  | State   | Secret  | Resiliency |
+                                                         | (kafka-pubsub.yaml) |     |     |
+                                                         +----------+----------+----------+
+                                                                     |     |
+                                                              +----------v----------+
+                                                              | PostgreSQL (Neon)   |
+                                                              +---------------------+
+                                                              ^     ^
+                                                         +----------+----------+
+                                                         | Services | Services |
+                                                         | (Publisher→task-events→Subscriber) |
+                                                         +---------------------+
+                                                                    ^
+                                                         +----------+
+                                                         | Kafka/Redpanda (9092) |
+                                                         +----------+
+```
+
+### Dapr Services (docker-compose.yml)
+
+| Service                  | Port/Expose       | Description                                      |
+|--------------------------|-------------------|--------------------------------------------------|
+| todomore-backend         | 8000              | FastAPI backend app                              |
+| todomore-backend-dapr    | 3500 (HTTP), 50001 (gRPC) | Dapr sidecar for backend                       |
+| redpanda                 | 9092, 8082 (UI)   | Kafka-compatible broker (brokers: redpanda:9092) |
+| postgres                 | 5432              | DB, State/Secret stores                          |
+
+### Dapr Components (backend/components/)
+
+| Component      | File                  | Key Metadata                                   |
+|----------------|-----------------------|------------------------------------------------|
+| Pub/Sub        | kafka-pubsub.yaml     | brokers: redpanda:9092<br/>topics: task-events, notifications |
+| State Store    | postgres-statestore.yaml | actorStateStore, query support                |
+| Secret Store   | secretstore.yaml      | secrets from PostgreSQL table or secrets.json  |
+| Resiliency     | resiliency.yaml       | policies: retry (exp backoff), circuit-breaker, timeout, bulkhead |
+| Config         | config.yaml           | tracing.sampling.rate=1.0, metrics             |
+| Tracing        | tracing.yaml          | OTLP exporter for observability                |
+
+### Key Event Flows (Services → Topics → Subscribers)
+
+| Publisher Service              | Topic            | Subscriber Service                | Triggered Actions                          |
+|--------------------------------|------------------|-----------------------------------|--------------------------------------------|
+| task_event_publisher.py        | task-events      | task_event_subscriber.py          | WS notifications, audit logs, recurring    |
+| recurring_task_service.py      | notifications    | reminder_notification_service.py  | Reminders, retries (remind_retry_service)  |
+| scheduler_service.py           | scheduled-jobs   | job_monitoring_service.py         | Job scheduling, DLQ (job_dead_letter_queue)|
+| reminder_notification_service.py | notifications | websocket_service.py             | Real-time UI updates                       |
+
+**Resilience (Service Layer)**: Follows CLAUDE.md patterns – `circuit_breaker.py` for external calls, `retry_service.py` (exponential), `bulkhead_service.py` (concurrency), `dead_letter_queue.py` (failures).
+
+**Ports Summary**:
+- Backend: 8000 (API), 3500 (Dapr HTTP), 50001 (Dapr gRPC)
+- Kafka: 9092 (brokers), 8082 (UI if exposed)
+- Quickstart: `docker compose up -d`; Dapr Dashboard: http://localhost:8080 (if configured).
 
 ### Component Architecture
 
@@ -107,17 +236,20 @@ frontend/
 └── lib/                   # Utilities and API client
 
 backend/
+├── components/            # Dapr YAML configs
+├── scripts/               # setup-dapr-dev.sh, create_topics.py
 ├── src/
-│   ├── api/               # API endpoints
-│   ├── core/              # Core utilities (auth, config)
-│   ├── models/            # Database models
+│   ├── api/               # tasks.py, ws_notifications.py, health.py
+│   ├── core/              # config_loader.py
+│   ├── models/            # TaskEvent, ScheduledJob, ApplicationSecret
 │   ├── schemas/           # Pydantic schemas
-│   ├── services/          # Business logic
-│   └── db/                # Database utilities
-└── alembic/               # Database migrations
+│   ├── services/          # 30+ (task_event_publisher.py etc.)
+│   └── db/                # session.py
+├── tests/                 # test_resilience.py, test_task_events.py
+└── alembic/               # Migrations
 
 mcp_server/
-└── main.py                # MCP tools for AI integration
+└── main.py                # MCP for AI
 ```
 
 ## Prerequisites

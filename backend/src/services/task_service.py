@@ -36,6 +36,7 @@ class TaskService:
         Args:
             session: The async database session.
             event_producer: Optional Kafka producer wrapper (for emitting events).
+                           NOTE: Dapr event publishing is now handled directly in service methods.
         """
         self.session = session
         self._event_producer = event_producer
@@ -84,81 +85,60 @@ class TaskService:
         await self.session.commit()
         await self.session.refresh(task)
 
-        # Emit sync event for real-time updates
-        if self._event_producer is not None:
-            from src.schemas.event_schemas import SyncEvent, SyncEventType
-            from src.core.events import new_event_id, utcnow
-            from src.core.logging import get_request_id
+        # Create task data dictionary for event
+        task_data_dict = {
+            "id": str(task.id),
+            "title": task.title,
+            "description": task.description,
+            "status": task.status.value if hasattr(task.status, 'value') else str(task.status),
+            "priority": task.priority.value if hasattr(task.priority, 'value') else str(task.priority),
+            "due_date": task.due_date.isoformat() if task.due_date else None,
+            "notes": task.notes,
+            "manual_order": task.manual_order,
+            "user_id": task.user_id,
+            "created_at": task.created_at.isoformat() if task.created_at else None,
+            "updated_at": task.updated_at.isoformat() if task.updated_at else None,
+            "completed_at": task.completed_at.isoformat() if task.completed_at else None,
+            "deleted_at": task.deleted_at.isoformat() if task.deleted_at else None,
+            "recurrence_pattern_id": str(task.recurrence_pattern_id) if task.recurrence_pattern_id else None,
+        }
 
-            # Create a simplified task representation to avoid lazy loading
-            task_data = {
-                "id": str(task.id),
-                "title": task.title,
-                "description": task.description,
-                "status": task.status.value if hasattr(task.status, 'value') else str(task.status),
-                "priority": task.priority.value if hasattr(task.priority, 'value') else str(task.priority),
-                "due_date": task.due_date.isoformat() if task.due_date else None,
-                "notes": task.notes,
-                "manual_order": task.manual_order,
-                "user_id": task.user_id,
-                "created_at": task.created_at.isoformat() if task.created_at else None,
-                "updated_at": task.updated_at.isoformat() if task.updated_at else None,
-                "completed_at": task.completed_at.isoformat() if task.completed_at else None,
-                "deleted_at": task.deleted_at.isoformat() if task.deleted_at else None,
-                "recurrence_pattern_id": str(task.recurrence_pattern_id) if task.recurrence_pattern_id else None,
-                "tags": []  # Don't include tags to avoid lazy loading
-            }
-
-            sync_event = SyncEvent(
-                event_id=new_event_id(),
-                event_type=SyncEventType.TASK_SYNC,
-                task_id=task.id,
+        # Publish task created event via Dapr pub/sub
+        try:
+            await task_event_publisher_service.publish_task_created_event(
+                task_id=str(task.id),
                 user_id=user_id,
-                timestamp=utcnow(),
-                data={
-                    "action": "create",
-                    "task": task_data,
-                },
-                metadata=EventMetadata(
-                    correlation_id=get_request_id() or new_event_id(),
-                    source="task-service",
-                    version=1,
-                ),
+                task_data=task_data_dict
             )
+        except Exception as e:
+            # Log the error but don't fail the task creation
+            # The task creation should succeed even if event publishing fails
+            from src.core.logging import get_logger
+            logger = get_logger(__name__)
+            logger.error(f"Failed to publish task created event via Dapr: {str(e)}")
 
-            await self._event_producer.send_event(
-                topic=kafka_settings.TASK_UPDATES_TOPIC,
-                key=user_id,
-                event=sync_event,
-            )
+        # Emit reminder event via Dapr if task has a due date
+        if task.due_date is not None:
+            # We'll implement reminder functionality using Dapr's pub/sub
+            try:
+                reminder_payload = {
+                    "task_id": str(task.id),
+                    "user_id": user_id,
+                    "due_date": task.due_date.isoformat(),
+                    "task_title": task.title,
+                    "task_description": task.description,
+                }
 
-            # Emit reminder event if task has a due date
-            if task.due_date is not None:
-                from src.schemas.event_schemas import ReminderEvent, ReminderEventType
-
-                reminder_event = ReminderEvent(
-                    event_id=new_event_id(),
-                    event_type=ReminderEventType.REMINDER_SCHEDULED,
-                    task_id=task.id,
+                await task_event_publisher_service.publish_task_event(
+                    task_id=str(task.id),
+                    event_type=EventType.CREATED,
                     user_id=user_id,
-                    timestamp=utcnow(),
-                    scheduled_for=task.due_date,
-                    data={
-                        "task_title": task.title,
-                        "task_description": task.description,
-                    },
-                    metadata=EventMetadata(
-                        correlation_id=get_request_id() or new_event_id(),
-                        source="task-service",
-                        version=1,
-                    ),
+                    payload=reminder_payload
                 )
-
-                await self._event_producer.send_event(
-                    topic=kafka_settings.REMINDERS_TOPIC,
-                    key=user_id,
-                    event=reminder_event,
-                )
+            except Exception as e:
+                from src.core.logging import get_logger
+                logger = get_logger(__name__)
+                logger.error(f"Failed to publish reminder event via Dapr: {str(e)}")
 
         return task
 
@@ -505,13 +485,8 @@ class TaskService:
         await self.session.commit()
         await self.session.refresh(task)
 
-        # Emit sync event for real-time updates
-        if self._event_producer is not None:
-            from src.schemas.event_schemas import SyncEvent, SyncEventType
-            from src.core.events import new_event_id, utcnow
-            from src.core.logging import get_request_id
-
-            # Create a simplified task representation to avoid lazy loading
+        # Publish task updated event via Dapr pub/sub
+        try:
             task_data = {
                 "id": str(task.id),
                 "title": task.title,
@@ -527,67 +502,40 @@ class TaskService:
                 "completed_at": task.completed_at.isoformat() if task.completed_at else None,
                 "deleted_at": task.deleted_at.isoformat() if task.deleted_at else None,
                 "recurrence_pattern_id": str(task.recurrence_pattern_id) if task.recurrence_pattern_id else None,
-                "tags": []  # Don't include tags to avoid lazy loading
             }
 
-            sync_event = SyncEvent(
-                event_id=new_event_id(),
-                event_type=SyncEventType.TASK_SYNC,
-                task_id=task.id,
+            await task_event_publisher_service.publish_task_updated_event(
+                task_id=str(task.id),
                 user_id=user_id,
-                timestamp=utcnow(),
-                data={
-                    "action": "update",
-                    "task": task_data,
-                    "changed_fields": {
-                        "title": title if title is not None else None,
-                        "description": description if description is not None else None,
-                        "due_date": due_date.isoformat() if due_date is not None else None,
-                        "notes": notes if notes is not None else None,
-                        "manual_order": manual_order if manual_order is not None else None,
-                        "priority": priority if priority is not None else None,
-                    },
-                },
-                metadata=EventMetadata(
-                    correlation_id=get_request_id() or new_event_id(),
-                    source="task-service",
-                    version=1,
-                ),
+                task_data=task_data
             )
+        except Exception as e:
+            # Log the error but don't fail the task update
+            from src.core.logging import get_logger
+            logger = get_logger(__name__)
+            logger.error(f"Failed to publish task updated event via Dapr: {str(e)}")
 
-            await self._event_producer.send_event(
-                topic=kafka_settings.TASK_UPDATES_TOPIC,
-                key=user_id,
-                event=sync_event,
-            )
+        # Emit reminder event via Dapr if task has a due date and it was changed
+        if due_date is not None:
+            try:
+                reminder_payload = {
+                    "task_id": str(task.id),
+                    "user_id": user_id,
+                    "due_date": due_date.isoformat() if due_date else None,
+                    "task_title": task.title,
+                    "task_description": task.description,
+                }
 
-            # Emit reminder event if task has a due date and it was changed
-            if due_date is not None:
-                from src.schemas.event_schemas import ReminderEvent, ReminderEventType
-
-                reminder_event = ReminderEvent(
-                    event_id=new_event_id(),
-                    event_type=ReminderEventType.REMINDER_SCHEDULED,
-                    task_id=task.id,
+                await task_event_publisher_service.publish_task_event(
+                    task_id=str(task.id),
+                    event_type=EventType.UPDATED,
                     user_id=user_id,
-                    timestamp=utcnow(),
-                    scheduled_for=due_date,
-                    data={
-                        "task_title": task.title,
-                        "task_description": task.description,
-                    },
-                    metadata=EventMetadata(
-                        correlation_id=get_request_id() or new_event_id(),
-                        source="task-service",
-                        version=1,
-                    ),
+                    payload=reminder_payload
                 )
-
-                await self._event_producer.send_event(
-                    topic=kafka_settings.REMINDERS_TOPIC,
-                    key=user_id,
-                    event=reminder_event,
-                )
+            except Exception as e:
+                from src.core.logging import get_logger
+                logger = get_logger(__name__)
+                logger.error(f"Failed to publish reminder event via Dapr: {str(e)}")
 
         return task
 
@@ -638,46 +586,30 @@ class TaskService:
         await self.session.commit()
         await self.session.refresh(task)
 
-        # Emit recurring task event if applicable (keep this for recurring tasks)
+        # Emit recurring task event if applicable (using Dapr)
         if was_pending and task.status == TaskStatus.COMPLETED and task.recurrence_pattern_id:
-            from src.schemas.event_schemas import RecurringTaskEvent, RecurringTaskEventType
-            from src.core.events import new_event_id, utcnow
-            from src.core.logging import get_request_id
-
-            if self._event_producer is not None:
+            try:
                 # Load relationships before serialization
                 await self._ensure_relationships_loaded(task)
 
-                recurring_event = RecurringTaskEvent(
-                    event_id=new_event_id(),
-                    event_type=RecurringTaskEventType.RECURRING_TASK_COMPLETED,
-                    task_id=task.id,
+                recurring_payload = {
+                    "recurrence_pattern_id": str(task.recurrence_pattern_id),
+                    "task": TaskResponse.from_task(task).model_dump(mode="json"),
+                }
+
+                await task_event_publisher_service.publish_task_event(
+                    task_id=str(task.id),
+                    event_type=EventType.CREATED,  # Using CREATED for recurring task creation
                     user_id=task.user_id,
-                    timestamp=utcnow(),
-                    data={
-                        "recurrence_pattern_id": str(task.recurrence_pattern_id),
-                        "task": TaskResponse.from_task(task).model_dump(mode="json"),
-                    },
-                    metadata=EventMetadata(
-                        correlation_id=get_request_id() or new_event_id(),
-                        source="task-service",
-                        version=1,
-                    ),
+                    payload=recurring_payload
                 )
+            except Exception as e:
+                from src.core.logging import get_logger
+                logger = get_logger(__name__)
+                logger.error(f"Failed to publish recurring task event via Dapr: {str(e)}")
 
-                await self._event_producer.send_event(
-                    topic=kafka_settings.RECURRING_TASKS_TOPIC,
-                    key=str(task.user_id),
-                    event=recurring_event,
-                )
-
-        # Emit sync event for real-time updates
-        if self._event_producer is not None:
-            from src.schemas.event_schemas import SyncEvent, SyncEventType
-            from src.core.events import new_event_id, utcnow
-            from src.core.logging import get_request_id
-
-            # Create a simplified task representation to avoid lazy loading
+        # Publish task toggle event via Dapr pub/sub
+        try:
             task_data = {
                 "id": str(task.id),
                 "title": task.title,
@@ -693,32 +625,18 @@ class TaskService:
                 "completed_at": task.completed_at.isoformat() if task.completed_at else None,
                 "deleted_at": task.deleted_at.isoformat() if task.deleted_at else None,
                 "recurrence_pattern_id": str(task.recurrence_pattern_id) if task.recurrence_pattern_id else None,
-                "tags": []  # Don't include tags to avoid lazy loading
             }
 
-            sync_event = SyncEvent(
-                event_id=new_event_id(),
-                event_type=SyncEventType.TASK_SYNC,
-                task_id=task.id,
+            await task_event_publisher_service.publish_task_updated_event(
+                task_id=str(task.id),
                 user_id=user_id,
-                timestamp=utcnow(),
-                data={
-                    "action": "toggle",
-                    "task": task_data,
-                    "was_pending": was_pending,
-                },
-                metadata=EventMetadata(
-                    correlation_id=get_request_id() or new_event_id(),
-                    source="task-service",
-                    version=1,
-                ),
+                task_data=task_data
             )
-
-            await self._event_producer.send_event(
-                topic=kafka_settings.TASK_UPDATES_TOPIC,
-                key=user_id,
-                event=sync_event,
-            )
+        except Exception as e:
+            # Log the error but don't fail the task toggle
+            from src.core.logging import get_logger
+            logger = get_logger(__name__)
+            logger.error(f"Failed to publish task toggle event via Dapr: {str(e)}")
 
         return task
 
@@ -826,48 +744,35 @@ class TaskService:
             from src.core.logging import get_request_id
 
             for task in tasks:
-                # Create a simplified task representation to avoid lazy loading
-                task_data = {
-                    "id": str(task.id),
-                    "title": task.title,
-                    "description": task.description,
-                    "status": task.status.value if hasattr(task.status, 'value') else str(task.status),
-                    "priority": task.priority.value if hasattr(task.priority, 'value') else str(task.priority),
-                    "due_date": task.due_date.isoformat() if task.due_date else None,
-                    "notes": task.notes,
-                    "manual_order": task.manual_order,
-                    "user_id": task.user_id,
-                    "created_at": task.created_at.isoformat() if task.created_at else None,
-                    "updated_at": task.updated_at.isoformat() if task.updated_at else None,
-                    "completed_at": task.completed_at.isoformat() if task.completed_at else None,
-                    "deleted_at": task.deleted_at.isoformat() if task.deleted_at else None,
-                    "recurrence_pattern_id": str(task.recurrence_pattern_id) if task.recurrence_pattern_id else None,
-                    "tags": []  # Don't include tags to avoid lazy loading
-                }
+                # Publish task updated event via Dapr pub/sub
+                try:
+                    task_data = {
+                        "id": str(task.id),
+                        "title": task.title,
+                        "description": task.description,
+                        "status": task.status.value if hasattr(task.status, 'value') else str(task.status),
+                        "priority": task.priority.value if hasattr(task.priority, 'value') else str(task.priority),
+                        "due_date": task.due_date.isoformat() if task.due_date else None,
+                        "notes": task.notes,
+                        "manual_order": task.manual_order,
+                        "user_id": task.user_id,
+                        "created_at": task.created_at.isoformat() if task.created_at else None,
+                        "updated_at": task.updated_at.isoformat() if task.updated_at else None,
+                        "completed_at": task.completed_at.isoformat() if task.completed_at else None,
+                        "deleted_at": task.deleted_at.isoformat() if task.deleted_at else None,
+                        "recurrence_pattern_id": str(task.recurrence_pattern_id) if task.recurrence_pattern_id else None,
+                    }
 
-                sync_event = SyncEvent(
-                    event_id=new_event_id(),
-                    event_type=SyncEventType.TASK_SYNC,
-                    task_id=task.id,
-                    user_id=user_id,
-                    timestamp=utcnow(),
-                    data={
-                        "action": "bulk_toggle",
-                        "target_status": target_status.value if hasattr(target_status, 'value') else str(target_status),
-                        "task": task_data,
-                    },
-                    metadata=EventMetadata(
-                        correlation_id=get_request_id() or new_event_id(),
-                        source="task-service",
-                        version=1,
-                    ),
-                )
-
-                await self._event_producer.send_event(
-                    topic=kafka_settings.TASK_UPDATES_TOPIC,
-                    key=user_id,
-                    event=sync_event,
-                )
+                    await task_event_publisher_service.publish_task_updated_event(
+                        task_id=str(task.id),
+                        user_id=user_id,
+                        task_data=task_data
+                    )
+                except Exception as e:
+                    # Log the error but don't fail the bulk toggle operation
+                    from src.core.logging import get_logger
+                    logger = get_logger(__name__)
+                    logger.error(f"Failed to publish task updated event via Dapr: {str(e)}")
 
         return tasks
 
@@ -910,13 +815,8 @@ class TaskService:
         await self.session.commit()
         await self.session.refresh(task)
 
-        # Emit sync event for real-time updates
-        if self._event_producer is not None:
-            from src.schemas.event_schemas import SyncEvent, SyncEventType
-            from src.core.events import new_event_id, utcnow
-            from src.core.logging import get_request_id
-
-            # Create a simplified task representation to avoid lazy loading
+        # Publish task deleted event via Dapr pub/sub
+        try:
             task_data = {
                 "id": str(task.id),
                 "title": task.title,
@@ -932,31 +832,18 @@ class TaskService:
                 "completed_at": task.completed_at.isoformat() if task.completed_at else None,
                 "deleted_at": task.deleted_at.isoformat() if task.deleted_at else None,
                 "recurrence_pattern_id": str(task.recurrence_pattern_id) if task.recurrence_pattern_id else None,
-                "tags": []  # Don't include tags to avoid lazy loading
             }
 
-            sync_event = SyncEvent(
-                event_id=new_event_id(),
-                event_type=SyncEventType.TASK_SYNC,
-                task_id=task.id,
+            await task_event_publisher_service.publish_task_deleted_event(
+                task_id=str(task.id),
                 user_id=user_id,
-                timestamp=utcnow(),
-                data={
-                    "action": "delete",
-                    "task": task_data,
-                },
-                metadata=EventMetadata(
-                    correlation_id=get_request_id() or new_event_id(),
-                    source="task-service",
-                    version=1,
-                ),
+                task_data=task_data
             )
-
-            await self._event_producer.send_event(
-                topic=kafka_settings.TASK_UPDATES_TOPIC,
-                key=user_id,
-                event=sync_event,
-            )
+        except Exception as e:
+            # Log the error but don't fail the task deletion
+            from src.core.logging import get_logger
+            logger = get_logger(__name__)
+            logger.error(f"Failed to publish task deleted event via Dapr: {str(e)}")
 
         return task
 
@@ -1047,28 +934,18 @@ class TaskService:
                     "tags": []  # Don't include tags to avoid lazy loading
                 }
 
-                sync_event = SyncEvent(
-                    event_id=new_event_id(),
-                    event_type=SyncEventType.TASK_SYNC,
-                    task_id=task.id,
-                    user_id=user_id,
-                    timestamp=utcnow(),
-                    data={
-                        "action": "bulk_delete",
-                        "task": task_data,
-                    },
-                    metadata=EventMetadata(
-                        correlation_id=get_request_id() or new_event_id(),
-                        source="task-service",
-                        version=1,
-                    ),
-                )
-
-                await self._event_producer.send_event(
-                    topic=kafka_settings.TASK_UPDATES_TOPIC,
-                    key=user_id,
-                    event=sync_event,
-                )
+                # Publish task deleted event via Dapr pub/sub
+                try:
+                    await task_event_publisher_service.publish_task_deleted_event(
+                        task_id=str(task.id),
+                        user_id=user_id,
+                        task_data=task_data
+                    )
+                except Exception as e:
+                    # Log the error but don't fail the bulk delete operation
+                    from src.core.logging import get_logger
+                    logger = get_logger(__name__)
+                    logger.error(f"Failed to publish task deleted event via Dapr: {str(e)}")
 
         return tasks
 
@@ -1423,37 +1300,27 @@ class TaskService:
         await self.session.commit()
         await self.session.refresh(task)
 
-        # Emit reminder event if task has a due date
-        if self._event_producer is not None and task.due_date is not None:
-            from src.schemas.event_schemas import ReminderEvent, ReminderEventType
-            from src.core.events import new_event_id, utcnow
-            from src.core.logging import get_request_id
-            from src.core.kafka_config import kafka_settings
-            from src.schemas.event_schemas import EventMetadata
-
-            reminder_event = ReminderEvent(
-                event_id=new_event_id(),
-                event_type=ReminderEventType.REMINDER_SCHEDULED,
-                task_id=task.id,
-                user_id=user_id,
-                timestamp=utcnow(),
-                scheduled_for=task.due_date,
-                data={
+        # Emit reminder event via Dapr if task has a due date
+        if task.due_date is not None:
+            try:
+                reminder_payload = {
+                    "task_id": str(task.id),
+                    "user_id": user_id,
+                    "due_date": task.due_date.isoformat() if task.due_date else None,
                     "task_title": task.title,
                     "task_description": task.description,
-                },
-                metadata=EventMetadata(
-                    correlation_id=get_request_id() or new_event_id(),
-                    source="task-service",
-                    version=1,
-                ),
-            )
+                }
 
-            await self._event_producer.send_event(
-                topic=kafka_settings.REMINDERS_TOPIC,
-                key=user_id,
-                event=reminder_event,
-            )
+                await task_event_publisher_service.publish_task_event(
+                    task_id=str(task.id),
+                    event_type=EventType.UPDATED,  # Using UPDATED for due date changes
+                    user_id=user_id,
+                    payload=reminder_payload
+                )
+            except Exception as e:
+                from src.core.logging import get_logger
+                logger = get_logger(__name__)
+                logger.error(f"Failed to publish reminder event via Dapr: {str(e)}")
 
         return task
 

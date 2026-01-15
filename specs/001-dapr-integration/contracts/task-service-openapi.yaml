@@ -1,0 +1,735 @@
+openapi: 3.0.3
+info:
+  title: Task Service API with Dapr Integration
+  description: API for managing tasks with Dapr-enabled event-driven architecture
+  version: 1.0.0
+  contact:
+    name: Todo App Development Team
+    email: dev@todoapp.example.com
+
+servers:
+  - url: http://localhost:8000
+    description: Development server
+  - url: https://api.todoapp.example.com
+    description: Production server
+
+paths:
+  /api/v1/tasks:
+    get:
+      summary: Get all tasks for the authenticated user
+      description: Retrieve a list of tasks with optional filtering and pagination
+      tags:
+        - Tasks
+      parameters:
+        - name: status
+          in: query
+          description: Filter tasks by status (pending, completed, all)
+          required: false
+          schema:
+            type: string
+            enum: [pending, completed, all]
+            default: all
+        - name: page
+          in: query
+          description: Page number for pagination
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: Number of tasks per page
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sortBy
+          in: query
+          description: Field to sort by
+          required: false
+          schema:
+            type: string
+            enum: [created_at, updated_at, due_date, priority]
+            default: created_at
+        - name: sortOrder
+          in: query
+          description: Sort order
+          required: false
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Successfully retrieved tasks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tasks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Task'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      summary: Create a new task
+      description: Creates a new task and publishes a task-created event via Dapr pub/sub
+      tags:
+        - Tasks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskRequest'
+      responses:
+        '201':
+          description: Task created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/tasks/{taskId}:
+    get:
+      summary: Get a specific task
+      description: Retrieve details of a specific task by ID
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: Unique identifier for the task
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Task details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    put:
+      summary: Update a task
+      description: Updates an existing task and publishes a task-updated event via Dapr pub/sub
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: Unique identifier for the task
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTaskRequest'
+      responses:
+        '200':
+          description: Task updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      summary: Delete a task
+      description: Marks a task as deleted and publishes a task-deleted event via Dapr pub/sub
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: Unique identifier for the task
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Task deleted successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/tasks/{taskId}/toggle-status:
+    patch:
+      summary: Toggle task status
+      description: Toggles a task between pending and completed status, publishing appropriate event via Dapr pub/sub
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: Unique identifier for the task
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Task status toggled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/conversations:
+    get:
+      summary: Get user conversations
+      description: Retrieve a list of AI chatbot conversations for the authenticated user
+      tags:
+        - Conversations
+      parameters:
+        - name: page
+          in: query
+          description: Page number for pagination
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: Number of conversations per page
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Successfully retrieved conversations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conversations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Conversation'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      summary: Create a new conversation
+      description: Creates a new AI chatbot conversation and persists it using Dapr state management
+      tags:
+        - Conversations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConversationRequest'
+      responses:
+        '201':
+          description: Conversation created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/conversations/{conversationId}:
+    get:
+      summary: Get conversation details
+      description: Retrieve details of a specific conversation by ID using Dapr state management
+      tags:
+        - Conversations
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          description: Unique identifier for the conversation
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Conversation details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/conversations/{conversationId}/messages:
+    get:
+      summary: Get conversation messages
+      description: Retrieve messages in a specific conversation using Dapr state management
+      tags:
+        - Conversations
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          description: Unique identifier for the conversation
+          schema:
+            type: string
+        - name: page
+          in: query
+          description: Page number for pagination
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: limit
+          in: query
+          description: Number of messages per page
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Messages retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      summary: Add message to conversation
+      description: Add a new message to the conversation and update state using Dapr state management
+      tags:
+        - Conversations
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          description: Unique identifier for the conversation
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddMessageRequest'
+      responses:
+        '201':
+          description: Message added successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /dapr/subscribe:
+    get:
+      summary: Dapr pub/sub subscription
+      description: Defines the pub/sub topics this service subscribes to
+      tags:
+        - Dapr
+      responses:
+        '200':
+          description: Subscription configuration
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    pubsubname:
+                      type: string
+                      description: Name of the pub/sub component
+                    topic:
+                      type: string
+                      description: Topic name to subscribe to
+                    route:
+                      type: string
+                      description: Route to handle incoming messages
+
+components:
+  schemas:
+    Task:
+      type: object
+      required:
+        - id
+        - userId
+        - title
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          description: Unique identifier for the task
+          example: "task-uuid-123"
+        userId:
+          type: string
+          description: ID of the user who owns the task
+          example: "user-uuid-456"
+        title:
+          type: string
+          description: Title of the task
+          maxLength: 100
+          example: "Complete project proposal"
+        description:
+          type: string
+          description: Detailed description of the task
+          maxLength: 500
+          nullable: true
+          example: "Need to finish the project proposal by Friday"
+        status:
+          type: string
+          description: Current status of the task
+          enum: [pending, completed]
+          example: "pending"
+        priority:
+          type: string
+          description: Priority level of the task
+          enum: [low, medium, high]
+          example: "medium"
+        dueDate:
+          type: string
+          format: date-time
+          description: Due date for the task
+          nullable: true
+          example: "2023-12-31T23:59:59Z"
+        tags:
+          type: array
+          items:
+            type: string
+          description: Tags associated with the task
+          example: ["work", "urgent"]
+        createdAt:
+          type: string
+          format: date-time
+          description: Timestamp when the task was created
+          example: "2023-12-01T10:00:00Z"
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp when the task was last updated
+          example: "2023-12-01T10:00:00Z"
+        completedAt:
+          type: string
+          format: date-time
+          description: Timestamp when the task was completed
+          nullable: true
+          example: "2023-12-02T15:30:00Z"
+
+    CreateTaskRequest:
+      type: object
+      required:
+        - title
+      properties:
+        title:
+          type: string
+          description: Title of the task
+          maxLength: 100
+        description:
+          type: string
+          description: Detailed description of the task
+          maxLength: 500
+          nullable: true
+        priority:
+          type: string
+          description: Priority level of the task
+          enum: [low, medium, high]
+          default: medium
+        dueDate:
+          type: string
+          format: date-time
+          description: Due date for the task
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Tags associated with the task
+
+    UpdateTaskRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          description: Updated title of the task
+          maxLength: 100
+        description:
+          type: string
+          description: Updated description of the task
+          maxLength: 500
+          nullable: true
+        status:
+          type: string
+          description: Updated status of the task
+          enum: [pending, completed]
+        priority:
+          type: string
+          description: Updated priority level of the task
+          enum: [low, medium, high]
+        dueDate:
+          type: string
+          format: date-time
+          description: Updated due date for the task
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Updated tags associated with the task
+
+    Conversation:
+      type: object
+      required:
+        - id
+        - userId
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          description: Unique identifier for the conversation
+          example: "conv-uuid-789"
+        userId:
+          type: string
+          description: ID of the user who owns the conversation
+          example: "user-uuid-456"
+        title:
+          type: string
+          description: Optional title for the conversation
+          nullable: true
+          example: "Project Discussion"
+        isActive:
+          type: boolean
+          description: Whether the conversation is currently active
+          default: true
+        createdAt:
+          type: string
+          format: date-time
+          description: Timestamp when the conversation was created
+          example: "2023-12-01T10:00:00Z"
+        updatedAt:
+          type: string
+          format: date-time
+          description: Timestamp when the conversation was last updated
+          example: "2023-12-01T10:00:00Z"
+
+    CreateConversationRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          description: Optional title for the conversation
+          maxLength: 100
+          nullable: true
+
+    Message:
+      type: object
+      required:
+        - id
+        - conversationId
+        - role
+        - content
+        - timestamp
+      properties:
+        id:
+          type: string
+          description: Unique identifier for the message
+          example: "msg-uuid-101"
+        conversationId:
+          type: string
+          description: ID of the conversation this message belongs to
+          example: "conv-uuid-789"
+        role:
+          type: string
+          description: Role of the message sender
+          enum: [user, assistant]
+          example: "user"
+        content:
+          type: string
+          description: Content of the message
+          example: "Can you help me with the project proposal?"
+        timestamp:
+          type: string
+          format: date-time
+          description: Timestamp when the message was created
+          example: "2023-12-01T10:05:00Z"
+
+    AddMessageRequest:
+      type: object
+      required:
+        - role
+        - content
+      properties:
+        role:
+          type: string
+          description: Role of the message sender
+          enum: [user, assistant]
+        content:
+          type: string
+          description: Content of the message
+
+    Pagination:
+      type: object
+      required:
+        - page
+        - limit
+        - total
+        - totalPages
+      properties:
+        page:
+          type: integer
+          description: Current page number
+          example: 1
+        limit:
+          type: integer
+          description: Number of items per page
+          example: 20
+        total:
+          type: integer
+          description: Total number of items
+          example: 100
+        totalPages:
+          type: integer
+          description: Total number of pages
+          example: 5
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              description: Error code
+              example: "VALIDATION_ERROR"
+            message:
+              type: string
+              description: Human-readable error message
+              example: "Invalid input data"
+            details:
+              type: object
+              description: Additional error details
+              example:
+                field: "title"
+                reason: "Field is required"
+
+  responses:
+    BadRequest:
+      description: Bad request - invalid input data
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Unauthorized:
+      description: Unauthorized - authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    InternalServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token for authentication
+
+security:
+  - bearerAuth: []

@@ -60,8 +60,8 @@ async def create_task(
         HTTPException: 400 for validation errors, 401 for auth errors, 500 for server errors.
     """
     try:
-        # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        # Initialize service (Dapr event publishing is handled inside the service)
+        service = TaskService(session)
 
         # Create task (user_id is extracted from JWT token)
         task = await service.create_task(task_data, current_user.id)
@@ -173,7 +173,7 @@ async def get_tasks(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Parse priority string to enum if provided
         priority_filter = None
@@ -321,7 +321,7 @@ async def update_task(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Update task
         task = await service.update_task(
@@ -433,7 +433,7 @@ async def toggle_task_status(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Toggle task status
         task = await service.toggle_task_status(task_id=task_id, user_id=current_user.id)
@@ -522,7 +522,7 @@ async def bulk_toggle_tasks(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Convert UUIDs to strings
         task_ids = [str(task_id) for task_id in bulk_request.task_ids]
@@ -611,7 +611,7 @@ async def delete_task(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Soft delete task
         task = await service.soft_delete_task(task_id=task_id, user_id=current_user.id)
@@ -698,7 +698,7 @@ async def bulk_delete_tasks(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Convert UUIDs to strings
         task_ids = [str(task_id) for task_id in bulk_request.task_ids]
@@ -781,7 +781,7 @@ async def reorder_tasks(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Convert UUIDs to strings
         task_ids = [str(task_id) for task_id in reorder_request.task_ids]
@@ -865,7 +865,7 @@ async def get_trash(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Get trash with pagination
         task_list = await service.get_trash(user_id=current_user.id, page=page, limit=limit)
@@ -933,7 +933,7 @@ async def restore_task(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Restore task
         task = await service.restore_task(task_id=task_id, user_id=current_user.id)
@@ -1019,7 +1019,7 @@ async def permanent_delete_task(
     """
     try:
         # Initialize service
-        service = TaskService(session, event_producer=request.app.state.event_producer)
+        service = TaskService(session)
 
         # Permanent delete
         await service.permanent_delete(task_id=task_id, user_id=current_user.id)

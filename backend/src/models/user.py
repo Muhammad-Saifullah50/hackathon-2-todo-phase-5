@@ -7,6 +7,7 @@ from sqlmodel import Field, Relationship, SQLModel
 if TYPE_CHECKING:
     from .tag import Tag
     from .task import Task
+    from .conversation import Conversation
 
 
 class UserBase(SQLModel):
@@ -53,6 +54,7 @@ class User(UserBase, table=True):
     # Relationships
     tasks: list["Task"] = Relationship(back_populates="user", cascade_delete=True)
     tags: list["Tag"] = Relationship(back_populates="user", cascade_delete=True)
+    conversations: list["Conversation"] = Relationship(back_populates="user", cascade_delete=True)
 
 
 class UserResponse(UserBase):

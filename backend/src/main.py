@@ -1,4 +1,4 @@
-"""Main entry point for the TodoMore API application.
+"""Main entry point for the TodoMore API application with Dapr integration.
 
 Note: MCP server is deployed separately at a different URL.
 The chat server connects to the external MCP server URL.
@@ -8,7 +8,7 @@ from collections.abc import AsyncGenerator
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -18,10 +18,22 @@ from src.core.events_middleware import EventCorrelationMiddleware
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from src.api.routes import health, recurring, search, subtasks, tags, tasks, templates, user, ws
+from src.api.routes import (
+    health,
+    recurring,
+    search,
+    subtasks,
+    tags,
+    tasks,
+    templates,
+    user,
+    ws,
+    conversations,
+)
 from src.api.routes.chatkit import router as chatkit_router
 from src.config import settings
 from src.core import setup_logging
+from src.core.config_loader import initialize_secure_config
 from src.core.exceptions import (
     general_exception_handler,
     http_exception_handler,
@@ -41,19 +53,39 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     Handles startup and shutdown logic.
     """
-    # Startup: Database connection check
+    # Startup: Load secure configuration from Dapr secrets
     import logging
 
-    from src.database import check_db_connection
-
     logger = logging.getLogger("uvicorn.error")
+
+    try:
+        await initialize_secure_config()
+        logger.info("Secure configuration loaded from Dapr secrets")
+    except Exception as e:
+        logger.error(f"Error loading secure configuration: {e}")
+        # Don't raise the exception - allow the app to start with env vars or defaults
+        # The app can function with environment variables instead of Dapr secrets
+        logger.info("Continuing with environment variables or default settings")
+
+    # Startup: Database connection check
+    from src.database import check_db_connection
 
     if await check_db_connection():
         logger.info("Database connection verified successfully.")
     else:
         logger.error("Failed to connect to the database on startup.")
 
-    # Startup: Kafka producer (optional)
+    # Startup: Dapr pub/sub components
+    try:
+        from src.services.task_event_subscriber import task_event_subscriber_service
+
+        # Setup Dapr subscription for task events
+        task_event_subscriber_service.setup_dapr_subscription()
+        logger.info("Dapr task event subscription configured")
+    except Exception as e:
+        logger.warning(f"Dapr subscription setup failed: {e}")
+
+    # Startup: Kafka producer (optional - may be replaced by Dapr pub/sub)
     from src.core.events import EventProducer
 
     producer = EventProducer(client_id="todomore-backend")
@@ -217,7 +249,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 app = FastAPI(
     title="TodoMore API",
     version="1.0.0",
-    description="FastAPI backend for TodoMore application",
+    description="FastAPI backend for TodoMore application with Dapr integration",
     lifespan=lifespan,
 )
 
@@ -250,6 +282,7 @@ app.add_middleware(EventCorrelationMiddleware)
 # Register routers
 app.include_router(health.router, prefix="/health", tags=["health"])
 app.include_router(user.router, prefix="/api/v1", tags=["users"])
+app.include_router(conversations.router)  # Dapr state management for conversations
 app.include_router(tasks.router)
 app.include_router(subtasks.router)
 app.include_router(search.router)

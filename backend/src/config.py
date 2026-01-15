@@ -1,7 +1,10 @@
 import os
-from typing import List
-from pydantic import field_validator
+import logging
+from typing import List, Optional
+from pydantic import field_validator, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from src.services.secret_service import secret_service
 
 
 def _get_mcp_server_url() -> str:
@@ -87,8 +90,29 @@ def _get_default_cors_origins() -> List[str]:
     return ["http://localhost:3000", frontend_url]
 
 
+logger = logging.getLogger(__name__)
+
+
 class Settings(BaseSettings):
+    # Database Settings
     DATABASE_URL: str
+    DATABASE_POOL_SIZE: int = 20
+    DATABASE_POOL_TIMEOUT: int = 30
+
+    # Authentication Settings
+    JWT_SECRET_KEY: Optional[str] = None
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+
+    # Dapr Settings
+    DAPR_HTTP_PORT: Optional[str] = None
+    DAPR_GRPC_PORT: Optional[str] = None
+
+    # External Service URLs
+    NOTIFICATION_SERVICE_URL: Optional[str] = None
+    SEARCH_SERVICE_URL: Optional[str] = None
+
+    # Other existing settings
     BETTER_AUTH_SECRET: str
     OPENROUTER_API_KEY: str
     GEMINI_API_KEY: str
@@ -115,6 +139,53 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="ignore"
     )
+
+    async def load_secrets_securely(self):
+        """Load sensitive configuration values from Dapr secret store."""
+        try:
+            # Attempt to load database credentials from Dapr secrets
+            if not self.DATABASE_URL:
+                try:
+                    db_creds = await secret_service.get_database_credentials()
+                    if "connection_string" in db_creds:
+                        self.DATABASE_URL = db_creds["connection_string"]
+                        logger.info("Loaded database credentials from Dapr secrets")
+                except Exception as e:
+                    logger.warning(f"Could not load database credentials from Dapr: {e}")
+
+            # Attempt to load JWT secret from Dapr secrets
+            if not self.JWT_SECRET_KEY:
+                try:
+                    jwt_secret = await secret_service.get_secret("local-secret-store", "jwt-secret")
+                    if jwt_secret:
+                        self.JWT_SECRET_KEY = jwt_secret
+                        logger.info("Loaded JWT secret from Dapr secrets")
+                except Exception as e:
+                    logger.warning(f"Could not load JWT secret from Dapr: {e}")
+
+            # Attempt to load API keys and other sensitive configs from Dapr secrets
+            secrets_to_load = {
+                "OPENROUTER_API_KEY": "openrouter-api-key",
+                "GEMINI_API_KEY": "gemini-api-key",
+                "BETTER_AUTH_SECRET": "better-auth-secret",
+                "NOTIFICATION_SERVICE_URL": "notification-service-url",
+                "SEARCH_SERVICE_URL": "search-service-url"
+            }
+
+            for attr_name, secret_key in secrets_to_load.items():
+                if getattr(self, attr_name) is None:
+                    try:
+                        secret_value = await secret_service.get_secret("local-secret-store", secret_key)
+                        if secret_value:
+                            setattr(self, attr_name, secret_value)
+                            logger.info(f"Loaded {attr_name} from Dapr secrets")
+                    except Exception as e:
+                        logger.warning(f"Could not load {attr_name} from Dapr: {e}")
+
+        except Exception as e:
+            logger.error(f"Error loading secrets from Dapr: {str(e)}")
+            # Don't raise exception, let the app continue with env vars or defaults
+            # Some settings might be available via environment variables or have defaults
 
 
 settings = Settings()  # type: ignore[call-arg]

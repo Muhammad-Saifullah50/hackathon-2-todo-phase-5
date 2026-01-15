@@ -14,16 +14,72 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from src.config import settings
+from src.services.secret_service import secret_service
 
 logger = logging.getLogger(__name__)
 
 
 class DatabaseSessionManager:
-    def __init__(self, host: str, engine_kwargs: dict = {}):
+    def __init__(self, host: str = None, engine_kwargs: dict = {}):
+        """Initialize database session manager.
+
+        Args:
+            host: Optional database connection URL. If not provided, will try to retrieve from Dapr secrets.
+            engine_kwargs: Additional engine configuration kwargs.
+        """
+        if host is None:
+            # Try to get database URL from Dapr secrets first
+            db_creds = self._get_database_url_from_secrets()
+            if db_creds:
+                host = db_creds
+                logger.info("Using database URL from Dapr secrets")
+            else:
+                host = settings.DATABASE_URL
+                logger.warning("Using DATABASE_URL from settings (Dapr secrets not available)")
+
         self._engine = create_async_engine(host, **engine_kwargs)
         self._sessionmaker = async_sessionmaker(
             bind=self._engine, expire_on_commit=False, class_=AsyncSession
         )
+
+    @staticmethod
+    def _get_database_url_from_secrets() -> str | None:
+        """Get database URL from Dapr secret store.
+
+        This is a synchronous wrapper since we need the URL before creating the async engine.
+        In a real implementation, this would be properly async.
+        """
+        try:
+            import asyncio
+            import concurrent.futures
+            import threading
+
+            # Check if we're in the main thread and no loop is running yet
+            if threading.current_thread() == threading.main_thread():
+                try:
+                    loop = asyncio.get_running_loop()
+                    # If we get here, a loop is already running
+                    logger.debug("Event loop already running, skipping Dapr secrets retrieval during initialization")
+                    return None
+                except RuntimeError:
+                    # No loop running, safe to run the async function
+                    pass
+
+            # Create a temporary event loop to fetch the secrets
+            temp_loop = asyncio.new_event_loop()
+            try:
+                db_creds = temp_loop.run_until_complete(
+                    secret_service.get_database_credentials()
+                )
+                connection_string = db_creds.get("connection_string")
+                if connection_string:
+                    logger.info("Successfully retrieved database URL from Dapr secrets")
+                    return connection_string
+            finally:
+                temp_loop.close()
+        except Exception as e:
+            logger.warning(f"Failed to get database URL from Dapr secrets: {e}")
+        return None
 
     async def close(self):
         if self._engine is None:
@@ -57,7 +113,7 @@ class DatabaseSessionManager:
                     await asyncio.sleep(wait_time)
                 else:
                     logger.error(f"All {retries + 1} database connection attempts failed.")
-        
+
         if last_exception:
             raise last_exception
 
@@ -79,7 +135,7 @@ class DatabaseSessionManager:
 def _get_engine_kwargs() -> dict:
     """Get engine kwargs based on database URL and environment."""
     # SQLite doesn't support connection pooling
-    if settings.DATABASE_URL.startswith("sqlite"):
+    if settings.DATABASE_URL and settings.DATABASE_URL.startswith("sqlite"):
         return {"echo": settings.LOG_LEVEL == "DEBUG"}
 
     # Serverless/Vercel-friendly settings
@@ -96,8 +152,8 @@ def _get_engine_kwargs() -> dict:
     }
 
 
+# Initialize session manager (will try to get DB URL from Dapr secrets)
 session_manager = DatabaseSessionManager(
-    settings.DATABASE_URL,
     engine_kwargs=_get_engine_kwargs(),
 )
 

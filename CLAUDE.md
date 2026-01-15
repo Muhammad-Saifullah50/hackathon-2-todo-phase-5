@@ -8,6 +8,8 @@ Auto-generated from all feature plans. Last updated: 2026-01-02
 - Framer Motion for animations, Recharts for charts, dnd-kit for drag-and-drop, cmdk for command palette, @use-gesture/react for mobile gestures, date-fns for dates, Zustand for client state (006-landing-page-ui)
 - PostgreSQL 16+ (Neon) for tasks, users, conversations, messages, templates, tags (007-ai-chatbot)
 - MCP (Model Context Protocol) server for AI integration
+- Python 3.13+, TypeScript 5.7+ + Dapr (Distributed Application Runtime), FastAPI 0.100+, Kafka, PostgreSQL 16+ (001-dapr-integration)
+- PostgreSQL for state management, Kafka for pub/sub messaging (001-dapr-integration)
 
 ## Project Structure
 
@@ -384,10 +386,9 @@ python --version  # Should be 3.13+
 ```
 
 ## Recent Changes
+- 001-dapr-integration: Added Python 3.13+, TypeScript 5.7+ + Dapr (Distributed Application Runtime), FastAPI 0.100+, Kafka, PostgreSQL 16+
 - Phase 3: Added MCP (Model Context Protocol) server for AI integration
 - 007-ai-chatbot: Added AI chatbot functionality with conversations and messages
-- 006-landing-page-ui: Added Framer Motion for animations, Recharts for charts, dnd-kit for drag-and-drop, cmdk for command palette, @use-gesture/react for mobile gestures, date-fns for dates, Zustand for client state
-- 006-landing-page-ui: Implemented landing page with scroll animations, due dates with timezone handling, tags system with color coding, subtasks with auto-completion, recurring tasks, task templates, keyboard shortcuts (Cmd/Ctrl+K), multiple views (List/Grid/Kanban/Calendar/Dashboard), theme picker, mobile swipe gestures, onboarding tour
 
 
 <!-- MANUAL ADDITIONS START -->

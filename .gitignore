@@ -100,3 +100,14 @@ temp/
 values.yaml!charts/**/values.yaml
 docker-compose.yml
 
+# Secrets and Sensitive Files
+secrets.json
+backend/components/
+.gemini/
+grafana/
+k8s/
+dapr/
+history/
+backend/tests/e2e/
+specs/*/checklists/
+
